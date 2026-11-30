@@ -1264,3 +1264,7 @@ Usuario autoriza continuar hacia beta. Hallazgo al revisar recorrido: rendicion 
 26/11/2026 - Papelera implementada: filtros del servidor antes de paginar por empresa, tipo, fechas y estado; buscador por nombre, direccion, telefonos y autor. Demo sin datos reales. 230 pruebas seleccionadas y build correctos. Migracion instalada; publicacion en verificacion. No se eliminaron ni recuperaron registros reales.
 
 26/11/2026 - Publicacion de papelera confirmada: a0cbe6c, GitHub frontend y Cloudflare Workers correctos; paquete publico incluye admin_search_recycle_bin.
+
+30/11/2026 - Pedido: revisar todos los campos para no borrar manualmente ejemplos o valores iniciales. Usar placeholder para ejemplos y seleccionar el contenido al entrar en campos de texto/cantidades/importes, reemplazable al escribir sin vaciar datos solo por tocar. Aplicar globalmente a cuenta real, demo y superadmin; excluir fechas, horarios, archivos, contrasenas y campos bloqueados. Conservar teclado numerico y validaciones. Estado: implementacion.
+
+30/11/2026 - Campos implementados globalmente: seleccion al entrar y tras el primer toque, segundo toque libre para cursor; no vacia valores por enfocar. Cubre texto, cantidades, importes, telefonos y notas, incluido contenido dinamico. Conserva valores, tipos, teclado y validaciones. 721 pruebas completas aisladas y build correctos; Chrome no verificable por host de navegador no disponible, telefono fisico pendiente. Sin cambios de base ni datos reales.

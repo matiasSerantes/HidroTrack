@@ -1,3 +1,4 @@
+import {useFieldEntry} from './lib/useFieldEntry';
 import {syncPushSession} from './lib/pushSession';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
@@ -10,6 +11,7 @@ const DemoProgram=lazy(()=>import('./features/DemoProgram').then(m=>({default:m.
 const AdminWorkspace=lazy(()=>import('./features/AdminWorkspace').then(m=>({default:m.AdminWorkspace})));
 
 export function App() {
+  useFieldEntry();
   if (new URLSearchParams(window.location.search).get('demo') === 'admin') return <Suspense fallback={<main><p role="status">Abriendo administración de ejemplo…</p></main>}><AdminWorkspace demo onExit={() => { const url = new URL(window.location.href); url.searchParams.delete('demo'); window.location.assign(url.pathname + url.search + url.hash); }}/></Suspense>;
   if (new URLSearchParams(window.location.search).get('demo') === 'legacy') return <Suspense fallback={<main><p role="status">Abriendo demostración anterior…</p></main>}><LegacyApp/></Suspense>;
   return <MainApp/>;
