@@ -10,6 +10,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: node --test tools/check-api-errors-checks.mjs
+      - run: node tools/check-api-errors.mjs
       - run: npm test -- --reporter=default --reporter=json --outputFile=validation-report.json
       - name: Conservar reporte de pruebas
         if: always()

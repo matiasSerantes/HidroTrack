@@ -576,3 +576,7 @@ Superior permite varios repartos cargados por chofer, sin limite comercial de re
 Papelera: seleccionar cuenta/empresa, buscar por nombre, calle, telefono o autor del borrado; filtrar clientes/recorridos, fecha de eliminacion y recuperabilidad. Buscar aplica filtros antes de paginar; Limpiar filtros vuelve a todos. Disponible tambien en demo ficticia.
 
 30/11/2026 - Entrada de datos: al entrar a texto, telefono, cantidades o importes se selecciona el contenido para reemplazarlo al escribir. Tocar y salir no modifica el dato. Un segundo toque permite ubicar el cursor. Aplica a cuenta real, demo y superadmin, incluidos formularios nuevos. Fechas, horarios, contrasenas, archivos y campos bloqueados conservan su comportamiento.
+
+## Prevencion de fallas de API (02/12/2026)
+
+El control de errores SQL se ejecuta en desarrollo y CI, fuera de la demo. No modifica las operaciones simuladas. Ver [procedimiento de API](API_DISPONIBILIDAD.md).
