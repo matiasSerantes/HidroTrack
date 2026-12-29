@@ -20,7 +20,7 @@ export type Trip = { acceptance?:'pending'|'accepted'|'rejected'; receipt?:DemoT
 export type SaleItem = { productId: string; quantity: number; returned: number; price: number };
 export type Sale = { combos?:{name:string;quantity:number;price:number}[]; date?:string; id: string; clientId: string; tripId: string; actorId: string; items: SaleItem[]; rentalIds: string[]; rentalFee: number; total: number; paid: number; method: 'Efectivo' | 'Transferencia'; before: number; after: number; time: string; credit?: { amount: number; status: 'pending' | 'approved' | 'rejected' } };
 export type Request = { id: string; kind: 'customer' | 'product' | 'user' | 'deactivation' | 'credit'; title: string; authorId: string; status: 'pending' | 'approved' | 'rejected'; saleId?: string; amount?: number; clientId?: string; reason?: string; returns?: { rentalId: string; returned: boolean; good: boolean }[]; client?: Client; product?: Product; member?: Member };
-export type DemoProgramState = { saleCombos?:SaleCombo[]; promotions?:Promotion[]; extraVisits?:ExtraVisit[]; dispenserChanges?:DispenserChange[]; fillingCost?:{enabled:boolean}; assistantPlan?: 'basic'|'intermediate'|'unlimited'; assistantAccounts?: {id:string;name:string;email:string;photo?:string}[]; otherEmployerLinks?: {accountId:string;company:string}[]; stockEvents?:StockEvent[]; version: 1; company: { name: string; initials: string; locality: string; logo?: string }; clients: Client[]; products: Product[]; members: Member[]; trips: Trip[]; sales: Sale[]; requests: Request[]; notices: { recipientId?:string; id: string; text: string; read: boolean }[]; depotEmpties: Record<string, number>; loanExampleAdded?: boolean; presence?: Record<string, { clientId: string; time: string; attending: boolean }> };
+export type DemoProgramState = { dispenserReturns?:{id:string;clientId:string;tripId:string;actorId:string;productId:string;serial:string;time:string}[]; saleCombos?:SaleCombo[]; promotions?:Promotion[]; extraVisits?:ExtraVisit[]; dispenserChanges?:DispenserChange[]; fillingCost?:{enabled:boolean}; assistantPlan?: 'basic'|'intermediate'|'unlimited'; assistantAccounts?: {id:string;name:string;email:string;photo?:string}[]; otherEmployerLinks?: {accountId:string;company:string}[]; stockEvents?:StockEvent[]; version: 1; company: { name: string; initials: string; locality: string; logo?: string }; clients: Client[]; products: Product[]; members: Member[]; trips: Trip[]; sales: Sale[]; requests: Request[]; notices: { recipientId?:string; id: string; text: string; read: boolean }[]; depotEmpties: Record<string, number>; loanExampleAdded?: boolean; presence?: Record<string, { clientId: string; time: string; attending: boolean }> };
 export const uid = () => crypto.randomUUID();
 export const pendingDemoRecovery = (s: DemoProgramState, clientId: string) => s.requests.some(r => r.kind === 'deactivation' && r.clientId === clientId && r.status === 'pending');
 export function demoOwnedStock(s: DemoProgramState, productId: string) {
@@ -277,4 +277,13 @@ export function editDemoStop(state: DemoProgramState, actor: string, tripId: str
     [trip.stops[index], trip.stops[target]] = [trip.stops[target], trip.stops[index]];
   }
   return withDemoRouteNotice(s,tripId,`El jefe ${action==='remove'?'retiro':'reordeno'} la parada de ${client.name} (demo).`);
+}
+
+export function returnDemoDispenser(state:DemoProgramState,tripId:string,clientId:string,rentalId:string,actorId:string){
+ const s=structuredClone(state),trip=s.trips.find(t=>t.id===tripId),client=s.clients.find(c=>c.id===clientId),member=s.members.find(m=>m.id===actorId&&m.active);
+ if(!member||!trip||trip.stage!=='active'||(actorId!=='owner'&&(trip.driverId!==actorId||trip.acceptance==='pending'||trip.acceptance==='rejected'))||!trip.stops.some(p=>p.clientId===clientId))throw new Error('Cliente fuera de tu reparto activo.');
+ const rental=client?.rentals.find(r=>r.id===rentalId);if(!client||!rental||rental.mode==='customer_owned')throw new Error('Ese dispenser no pertenece al reparto o ya fue devuelto.');
+ client.rentals=client.rentals.filter(r=>r.id!==rentalId);trip.stock[rental.productId]=(trip.stock[rental.productId]||0)+1;
+ s.dispenserReturns=[...(s.dispenserReturns||[]),{id:uid(),clientId,tripId,actorId,productId:rental.productId,serial:rental.serial,time:new Date().toISOString()}];
+ notify(s,`${member.name}: dispenser ${rental.serial} retirado de ${client.name}. Vuelve en el camion.`);return s;
 }

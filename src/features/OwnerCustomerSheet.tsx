@@ -1,3 +1,4 @@
+import {CustomerRemovalCheck} from './CustomerRemovalCheck';
 import {CustomerContactDetails} from './CustomerContactFields';
 import {captureDeviceClock,movementClock} from '../domain/deviceClock';
 import type {SaleCombo} from '../domain/saleCombos';
@@ -132,6 +133,6 @@ export function OwnerCustomerSheet({client,tenantId,userId,customer,onClose,onEd
     {data&&<OwnerCustomerHabits onChanged={()=>setVisitVersion(v=>v+1)} client={client} tenantId={tenantId} customerId={customer.id} createdAt={customer.created_at} disabled={busy||!!pending||disabled||extraBusy||accountBusy||rentalBusy} onLock={setHabitsBusy}/>}
     {data&&<ExtraVisitRequests client={client} tenantId={tenantId} customerId={customer.id} products={data.products} trips={data.trips} disabled={busy||!!pending||disabled||habitsBusy||accountBusy||rentalBusy} onLock={setExtraBusy}/>}
     {data&&<OwnerCustomerRentals key={`${tenantId}.${customer.id}`} client={client} tenantId={tenantId} customerId={customer.id} disabled={busy||!!pending||disabled||habitsBusy||extraBusy||accountBusy} onLock={setRentalBusy} onChanged={()=>{setRentalVersion(v=>v+1);setVersion(v=>v+1);}} revision={`${version}.${data.assignments.map(a=>a.last_operation||a.id).join(',')}.${data.assets.map(a=>`${a.id}.${a.monthly}.${a.customer_id||''}`).join(',')}`}/>}
-    {onArchive&&<section className="customer-archive-section"><h3>Administración del cliente</h3><p>Eliminar lo retira de tu lista y permite a superadministración recuperarlo durante 10 días. Luego se destruye su copia recuperable; los cobros y movimientos se conservan. Si tiene bidones o dispenser pendientes, primero hay que recuperarlos.</p><div className="customer-actions"><button className="customer-delete" disabled={locked} onClick={onArchive}>Eliminar cliente</button></div></section>}
+    {onArchive&&<CustomerRemovalCheck key={customer.id} client={client} tenantId={tenantId} customerId={customer.id} disabled={locked} onRemove={onArchive}/>}
   </section>;
 }

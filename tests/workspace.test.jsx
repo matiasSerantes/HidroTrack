@@ -9,7 +9,7 @@ function clientFixture({ role = 'owner', license = { kind: 'permanent', status: 
   const calls = [];
   const records = customers ?? [{ id: 'customer-a', name: 'María', address: 'Calle 123', phone: '' }];
   const client = {
-    rpc: vi.fn(async(name,args)=>name==='owner_remove_customer'?{data:args.p_customer,error:null}:{data:null,error:{message:'Sin respuesta de la conexión'}}),
+    rpc: vi.fn(async(name,args)=>name==='owner_customer_removal_status'?{data:{can_remove:true,trips:[],held:[],equipment:0,pending_recovery:false},error:null}:name==='owner_remove_customer'?{data:args.p_customer,error:null}:{data:null,error:{message:'Sin respuesta de la conexión'}}),
     auth: { getUser:vi.fn(async()=>({data:{user:{id:'user-a',email:'self@example.test'}},error:null})),signOut: vi.fn(async () => ({ error: null })) },
     from: vi.fn(table => {
       const call = { table, filters: [], operation: 'read' }; calls.push(call);

@@ -28,3 +28,5 @@ Ante un error, Anular cobro lo excluye de ingresos/ranking conservando el histor
 
 Papelera: seleccionar cuenta/empresa, buscar por nombre, calle, telefono o autor del borrado; filtrar clientes/recorridos, fecha de eliminacion y recuperabilidad. Buscar aplica filtros antes de paginar; Limpiar filtros vuelve a todos. Disponible tambien en demo ficticia.
 
+
+29/12/2026 - Devolucion de dispenser en reparto: Atender cliente (o Ver planilla y cobros si ya fue atendido) > Retirar dispenser del cliente > indicar cantidad por modelo o equipos por serie > Registrar devolucion al camion y confirmar. Retiro parcial, sin venta/cobro y con stock conservado; equipos propios del cliente excluidos. La devolucion figura en movimientos y cierre. Reintento pendiente usa el mismo ID. Eliminar cliente comprueba primero repartos en curso/en rendicion, bienes y solicitud de futura baja; muestra nombres de los repartos y cantidades que bloquean. Terminar/quitar de la parada cuando corresponda y registrar devoluciones antes de eliminar. Sin eliminaciones ni ajustes automaticos de datos reales.

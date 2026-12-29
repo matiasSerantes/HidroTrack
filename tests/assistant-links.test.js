@@ -1337,3 +1337,27 @@ it('papelera filtra antes de paginar y protege acceso privado',async()=>{
  expect((await db.query('select public.admin_search_recycle_bin(50) d')).rows[0].d.items).toHaveLength(5);
  expect((await db.query("select public.admin_search_recycle_bin(0,null,'trip') d")).rows[0].d.count).toBe(0);
 });
+
+async function returnEquipmentFixture(){const v=await deliveryFixture();await actor(owner);const model=crypto.randomUUID(),a=crypto.randomUUID(),b=crypto.randomUUID(),serial=crypto.randomUUID();await db.query("select public.catalog_create_item($1,$2,'Dispenser retorno',0,'unidad',false,'dispenser')",[tenant,model]);await db.query("select public.inventory_record_stock($1,$2,'receive',null,null,$3,'',current_date)",[tenant,crypto.randomUUID(),JSON.stringify([{product_id:model,quantity:3}])]);for(const id of [a,b])await db.query("select public.inventory_assign_dispenser_model($1,$2,$3,$4,'loan',0,current_date,null)",[tenant,id,model,v.customer]);await db.query("select public.inventory_save_dispenser($1,$2,$3,'Equipo serie','TEST-RETORNO','company','customer',$4,null,'loan',0)",[tenant,crypto.randomUUID(),serial,v.customer]);await actor(driver);return {...v,model,a,b,serial};}
+async function returnEquipment(v,assignments=[v.a],equipment=[],id=crypto.randomUUID(),version=1){return (await db.query("select public.assistant_return_dispensers($1,$2,$3,$4,$5,$6,$7,'') d",[tenant,id,v.trip,v.customer,version,assignments,equipment])).rows[0].d;}
+it('devolucion parcial de dispenser conserva total y registra camion autor y cierre sin duplicar',async()=>{
+ const v=await returnEquipmentFixture();const options=(await db.query('select public.assistant_dispenser_returns($1,$2,$3) d',[tenant,v.trip,v.customer])).rows[0].d;expect(options.models).toHaveLength(2);expect(options.equipment).toHaveLength(1);
+ const id=crypto.randomUUID(),result=await returnEquipment(v,[v.a],[v.serial],id);expect(result).toMatchObject({id,quantity:2,version:2});expect(await returnEquipment(v,[v.a],[v.serial],id)).toEqual(result);
+ await actor(owner);const stock=(await db.query('select * from public.inventory_owned_stock where tenant_id=$1 and product_id=$2',[tenant,v.model])).rows[0];expect(Number(stock.total_owned)).toBe(3);expect(Number(stock.in_customers)).toBe(1);expect(Number(stock.truck_ready)).toBe(1);
+ expect((await db.query('select status from public.dispenser_assignments where id=$1',[v.b])).rows[0].status).toBe('active');expect((await db.query('select location,trip_id,customer_id from public.dispensers where id=$1',[v.serial])).rows[0]).toMatchObject({location:'truck',trip_id:v.trip,customer_id:null});
+ expect((await db.query('select actor_id from public.inventory_operations where id=$1',[id])).rows[0].actor_id).toBe(driver);expect((await db.query('select count(*)::int n from public.sales where tenant_id=$1',[tenant])).rows[0].n).toBe(0);
+ await db.exec('reset role');const close=(await db.query('select private.trip_equipment_close_detail($1,$2) d',[tenant,v.trip])).rows[0].d;expect(close.models.some(x=>x.kind==='returned'&&x.quantity===1)).toBe(true);expect(close.serialized).toHaveLength(1);expect(close.serialized[0].kind).toBe('returned');
+});
+it('retiro despues de entregar permite solo equipos pendientes y rechaza version o acceso ajeno',async()=>{
+ const v=await returnEquipmentFixture();await deliverVisit(v);expect((await visitDetail(v)).outcome).toBe('delivered');await denied(()=>returnEquipment(v,[v.a],[],crypto.randomUUID(),1),/planilla cambio/i);
+ await returnEquipment(v,[v.a],[],crypto.randomUUID(),2);await denied(()=>returnEquipment(v,[v.a],[],crypto.randomUUID(),3),/ya devuelto|no asignado/i);
+ await actor(otherOwner);await denied(()=>returnEquipment(v,[v.b],[],crypto.randomUUID(),3),/acceso|aceptado/i);await denied(()=>db.query('select public.assistant_dispenser_returns($1,$2,$3)',[tenant,v.trip,v.customer]),/aceptado|activo/i);
+});
+it('ningun retiro parcial queda registrado si se mezcla equipo ajeno y diagnostica eliminacion bloqueada',async()=>{
+ const v=await returnEquipmentFixture();await denied(()=>returnEquipment(v,[v.a],[crypto.randomUUID()]),/no asignado|ya devuelto/i);await actor(owner);const status=(await db.query('select public.owner_customer_removal_status($1,$2) d',[tenant,v.customer])).rows[0].d;expect(status.can_remove).toBe(false);expect(status.trips).toHaveLength(1);expect(status.equipment).toBe(3);
+ await actor(driver);const options=(await db.query('select public.assistant_dispenser_returns($1,$2,$3) d',[tenant,v.trip,v.customer])).rows[0].d;expect(options.models).toHaveLength(2);expect(options.equipment).toHaveLength(1);
+});
+
+it('jefe retira dispenser en su reparto propio sin invitacion de chofer',async()=>{
+ const v=await costLoadFixture();await confirmCostLoad(v);const model=crypto.randomUUID(),assignment=crypto.randomUUID();await db.query("select public.catalog_create_item($1,$2,'Dispenser del jefe',0,'unidad',false,'dispenser')",[tenant,model]);await db.query("select public.inventory_record_stock($1,$2,'receive',null,null,$3,'',current_date)",[tenant,crypto.randomUUID(),JSON.stringify([{product_id:model,quantity:1}])]);await db.query("select public.inventory_assign_dispenser_model($1,$2,$3,$4,'loan',0,current_date,null)",[tenant,assignment,model,v.customer]);expect((await returnEquipment(v,[assignment])).quantity).toBe(1);
+});
