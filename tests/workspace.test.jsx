@@ -17,6 +17,7 @@ function clientFixture({ role = 'owner', license = { kind: 'permanent', status: 
         select: () => chain,
         eq: (key, value) => { call.filters.push([key, value]); return chain; },
         order: () => chain,
+        is: (key,value) => { call.filters.push([key,value]);return chain; },
         limit: () => chain,
         range: () => chain,
         insert: value => { call.operation = 'insert'; call.value = value; return chain; },
@@ -34,6 +35,12 @@ function clientFixture({ role = 'owner', license = { kind: 'permanent', status: 
   return { client, calls };
 }
 describe('panel conectado del titular', () => {
+  it('el jefe puede buscar bajas del servicio sin incluirlas en clientes activos',async()=>{
+    const {client}=clientFixture({customers:[{id:'a',name:'María',address:'Calle 100',phone:'',active:true},{id:'b',name:'Cliente de baja',address:'Calle 200',phone:'',active:false}]});
+    render(<OwnerWorkspace client={client} userId="user-a"/>);await screen.findByText('María');
+    fireEvent.click(within(screen.getByRole('navigation',{name:'Navegación rápida móvil'})).getByRole('button',{name:'Ver clientes'}));expect(screen.queryByText('Cliente de baja')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Estado del cliente'),{target:{value:'inactive'}});expect(screen.getByRole('button',{name:'Cliente de baja',exact:true})).toBeTruthy();expect(screen.queryByRole('button',{name:'María',exact:true})).toBeNull();
+  });
   it('busca por calle, combina nombre y limpia filtros sin volver a consultar clientes',async()=>{
     const {client,calls}=clientFixture({customers:[{id:'a',name:'María',address:'San Martín 100',phone:''},{id:'b',name:'Pedro',address:'San Martín 900',phone:''},{id:'c',name:'San Martín',address:'Belgrano 200',phone:''}]});
     render(<OwnerWorkspace client={client} userId="user-a"/>);

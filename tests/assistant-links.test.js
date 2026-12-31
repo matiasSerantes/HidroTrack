@@ -87,8 +87,6 @@ it('horario sin cierre significa fin de dia y se puede quitar',async()=>{
  await db.query('select public.customer_set_visit_window($1,$2,null,null)',[tenant,customer]);expect((await db.query('select * from public.customer_visit_windows')).rows).toHaveLength(0);
 });
 
-
-
 it('promo habitual sugiere sus bidones y no crea venta, cobro ni envases',async()=>{
  const trip=await assigned();await actor(driver);await answer(trip);await actor(owner);const customer=(await db.query('select id from public.customers where tenant_id=$1',[tenant])).rows[0].id,product=crypto.randomUUID(),combo=crypto.randomUUID();
  await db.query("select public.inventory_create_product($1,$2,'Bidon 12',100,'unidad',true)",[tenant,product]);await db.query("select public.inventory_record_stock($1,$2,'receive',null,null,$3,'',current_date)",[tenant,crypto.randomUUID(),JSON.stringify([{product_id:product,quantity:10}])]);await db.query("select public.owner_save_sale_combo($1,$2,$3,0,'Dos de 12',150,$4,true)",[tenant,crypto.randomUUID(),combo,JSON.stringify([{product_id:product,quantity:2}])]);
@@ -102,8 +100,6 @@ it('planilla indica promo habitual y desactivarla conserva historial pero deja d
  const v=await comboFixture();await actor(owner);await db.query('insert into public.customer_combo_preferences values($1,$2,$3,2)',[tenant,v.customer,v.combo]);await actor(driver);expect((await visitDetail(v)).combos[0].usual_quantity).toBe(2);
  await actor(owner);await db.query("select public.owner_save_sale_combo($1,$2,$3,1,'Dos',150,$4,false)",[tenant,crypto.randomUUID(),v.combo,v.comboItems]);expect((await db.query('select * from public.customer_load_preferences where customer_id=$1',[v.customer])).rows).toHaveLength(0);await denied(()=>db.query('update public.customer_combo_preferences set quantity=3 where customer_id=$1',[v.customer]),/Promo no disponible/);await db.query('delete from public.customer_combo_preferences where customer_id=$1',[v.customer]);
 });
-
-
 
 
 async function sheetCommand(action,args,{id=crypto.randomUUID(),at='2026-11-07T13:11:12.345Z',zone='America/Argentina/Buenos_Aires'}={}){return db.query('select public.owner_customer_sheet_command($1,$2,$3,$4,$5,$6) result',[tenant,id,action,JSON.stringify(args),at,zone]);}
@@ -124,9 +120,6 @@ it('correccion de promo con varios articulos es atomica, sin venta ni duplicar p
  expect((await db.query('select quantity from public.inventory_customer_containers where customer_id=$1 and product_id=$2',[v.customer,v.product])).rows[0].quantity).toBe(4);
  expect((await db.query('select * from public.sales')).rows).toHaveLength(0);expect((await db.query("select * from public.inventory_operations where note like 'Promo Mixta:%' and device_recorded_at is not null")).rows).toHaveLength(2);
 });
-
-
-
 
 
 
@@ -177,7 +170,6 @@ it('stock compartido entre combos y sueltos se valida en total y sin duplicar al
 });
 
 
-
 it('corrige conteo de bidones varias veces el mismo dia sin duplicar patrimonio ni ventas',async()=>{
  await actor(owner);const customer=(await db.query('select id from public.customers where tenant_id=$1',[tenant])).rows[0].id,product=crypto.randomUUID();
  await db.query("select public.catalog_create_item($1,$2,'Bidon',100,'unidad',true,'article')",[tenant,product]);
@@ -191,7 +183,26 @@ it('corrige conteo de bidones varias veces el mismo dia sin duplicar patrimonio 
  await actor(otherOwner);await denied(()=>change(0,1),/Solo el jefe/);await denied(()=>change(0,1,crypto.randomUUID(),other),/Cliente no disponible/);
 });
 
-
+async function serviceState(customer){return (await db.query('select public.owner_customer_service_state($1,$2) data',[tenant,customer])).rows[0].data;}
+it('futura baja del chofer bloquea entregas, exige recuperar y conserva deuda tras baja/rehabilitacion',async()=>{
+ const v=await deliveryFixture(),request=crypto.randomUUID();await actor(owner);await db.query("select public.commerce_open_customer_balance($1,$2,$3,100,current_date-1,'Libreta anterior')",[tenant,crypto.randomUUID(),v.customer]);await actor(driver);
+ const args=[tenant,request,v.trip,v.customer,1,'Cliente deja el servicio'];const ask=()=>db.query('select public.assistant_request_customer_deactivation($1,$2,$3,$4,$5,$6) data',args);expect((await ask()).rows[0].data.id).toBe(request);await ask();
+ await denied(()=>deliverVisit(v),/baja|recuperar/);await actor(owner);let state=await serviceState(v.customer);expect(state).toMatchObject({active:true,pending_recovery:true,held:2,can_approve:false});
+ await denied(()=>db.query("select public.customer_review_deactivation($1,$2,true,'Recibido')",[tenant,request]),/recuperaci/);
+ await actor(driver);await deliverVisit(v,{q:0,r:2,total:0,paid:0});await actor(owner);expect((await serviceState(v.customer)).can_approve).toBe(true);
+ await db.query("select public.customer_review_deactivation($1,$2,true,'Todo recuperado')",[tenant,request]);state=await serviceState(v.customer);expect(state).toMatchObject({active:false,pending_recovery:false,held:0});
+ expect(Number((await db.query('select sum(balance) balance from public.customer_sale_balances where customer_id=$1',[v.customer])).rows[0].balance)).toBe(100);
+ const id=crypto.randomUUID(),activate=()=>db.query('select public.owner_reactivate_customer($1,$2,$3,$4)',[tenant,id,v.customer,request]);await activate();await activate();expect((await serviceState(v.customer)).active).toBe(true);
+ await denied(()=>db.query('select public.owner_remove_customer($1,$2)',[tenant,v.customer]),/Primero retira/);
+ const removed=(await db.query("insert into public.customers(tenant_id,name,address) values($1,'Cliente de papelera','Calle 1') returning id",[tenant])).rows[0].id;await db.query('select public.owner_remove_customer($1,$2)',[tenant,removed]);await denied(()=>db.query('select public.owner_reactivate_customer($1,$2,$3,null)',[tenant,crypto.randomUUID(),removed]),/papelera/);
+});
+it('solicitud requiere parada vigente y el jefe ve solo recuperaciones de su empresa',async()=>{
+ const v=await deliveryFixture();await db.exec('reset role');await db.query('update public.route_stops set version=2 where trip_id=$1',[v.trip]);await actor(driver);
+ await denied(()=>db.query("select public.assistant_request_customer_deactivation($1,$2,$3,$4,1,'Motivo')",[tenant,crypto.randomUUID(),v.trip,v.customer]),/parada cambio/);
+ await db.query("select public.assistant_request_customer_deactivation($1,$2,$3,$4,2,'Motivo')",[tenant,crypto.randomUUID(),v.trip,v.customer]);
+ await actor(otherOwner);await denied(()=>serviceState(v.customer),/Solo el jefe/);await denied(()=>db.query('select public.owner_recovery_inbox($1,0)',[tenant]),/Solo el jefe/);
+ await actor(owner);expect((await db.query('select public.owner_recovery_inbox($1,0) data',[tenant])).rows[0].data.count).toBe(1);
+});
 it('equipo individualizado conserva serie y acuerdo; reintentar asignacion no revierte precio editado',async()=>{
  await actor(owner);const equipment=crypto.randomUUID(),request=crypto.randomUUID(),agreement=crypto.randomUUID(),customer=(await db.query('select id from public.customers where tenant_id=$1',[tenant])).rows[0].id;
  await db.query("select public.inventory_save_dispenser($1,$2,$3,'Frio calor','SERIE-PRUEBA','company','depot',null,null,null,0)",[tenant,crypto.randomUUID(),equipment]);
@@ -1360,4 +1371,33 @@ it('ningun retiro parcial queda registrado si se mezcla equipo ajeno y diagnosti
 
 it('jefe retira dispenser en su reparto propio sin invitacion de chofer',async()=>{
  const v=await costLoadFixture();await confirmCostLoad(v);const model=crypto.randomUUID(),assignment=crypto.randomUUID();await db.query("select public.catalog_create_item($1,$2,'Dispenser del jefe',0,'unidad',false,'dispenser')",[tenant,model]);await db.query("select public.inventory_record_stock($1,$2,'receive',null,null,$3,'',current_date)",[tenant,crypto.randomUUID(),JSON.stringify([{product_id:model,quantity:1}])]);await db.query("select public.inventory_assign_dispenser_model($1,$2,$3,$4,'loan',0,current_date,null)",[tenant,assignment,model,v.customer]);expect((await returnEquipment(v,[assignment])).quantity).toBe(1);
+});
+
+async function emptyReturnFixture(){const v=await returnEquipmentFixture();await deliverVisit(v,{q:0,r:2,paid:0,total:0});const result=await returnEquipment(v,[v.a,v.b],[v.serial],crypto.randomUUID(),2);return {...v,returnId:result.id};}
+async function zeroState(v){return (await db.query('select public.return_deactivation_state($1,$2,$3,$4) d',[tenant,v.customer,v.returnId,v.trip])).rows[0].d;}
+async function zeroConfirm(v,id=crypto.randomUUID()){return (await db.query('select public.confirm_return_deactivation($1,$2,$3,$4,$5) d',[tenant,id,v.customer,v.returnId,v.trip])).rows[0].d;}
+it('baja sugerida exige devolver todo y saldo cero y jefe confirma sin borrar historia',async()=>{
+ const v=await emptyReturnFixture();await actor(owner);expect((await zeroState(v)).eligible).toBe(true);const id=crypto.randomUUID(),result=await zeroConfirm(v,id);expect(result.status).toBe('approved');expect(await zeroConfirm(v,id)).toEqual(result);const c=(await db.query('select active,removed_at from public.customers where tenant_id=$1 and id=$2',[tenant,v.customer])).rows[0];expect(c).toEqual({active:false,removed_at:null});expect((await db.query('select status,require_zero_debt from public.customer_deactivations where tenant_id=$1',[tenant])).rows[0]).toMatchObject({status:'approved',require_zero_debt:true});
+});
+it('chofer solo solicita y si aparece deuda el jefe no puede aprobar esa baja sugerida',async()=>{
+ const v=await emptyReturnFixture();expect((await zeroState(v)).eligible).toBe(true);const r=await zeroConfirm(v);expect(r.status).toBe('pending');await actor(owner);await db.query("select public.owner_add_customer_charge($1,$2,$3,100,current_date,'Deuda nueva',null,null,1,now(),'UTC')",[tenant,crypto.randomUUID(),v.customer]);const state=(await db.query('select public.owner_customer_service_state($1,$2) d',[tenant,v.customer])).rows[0].d;expect(state.can_approve).toBe(false);expect(state.debt).toBe(100);expect(state.requires_zero_debt).toBe(true);await denied(()=>db.query("select public.customer_review_deactivation($1,$2,true,'')",[tenant,r.id]),/deuda pendiente/i);expect((await db.query('select active from public.customers where id=$1',[v.customer])).rows[0].active).toBe(true);
+});
+it('no ofrece baja con productos o deuda ni confirma si el saldo cambia despues de mostrar aviso',async()=>{
+ const partial=await returnEquipmentFixture();const returned=await returnEquipment(partial);expect((await zeroState({...partial,returnId:returned.id})).eligible).toBe(false);
+});
+it('revalida saldo de baja sugerida y no acepta operaciones ajenas o inexistentes',async()=>{
+ const v=await emptyReturnFixture();await actor(owner);expect((await zeroState(v)).eligible).toBe(true);await db.query("select public.owner_add_customer_charge($1,$2,$3,50,current_date,'Pendiente',null,null,1,now(),'UTC')",[tenant,crypto.randomUUID(),v.customer]);expect((await zeroState(v)).eligible).toBe(false);await denied(()=>zeroConfirm(v),/ficha cambio/i);await denied(()=>zeroState({...v,returnId:crypto.randomUUID()}),/devolucion registrada/i);await actor(otherOwner);await denied(()=>zeroState(v),/fuera de tu reparto/i);
+});
+
+async function closeReminderFixture(){const v=await deliveryFixture();await db.exec('reset role');await db.exec('update private.web_push_config set enabled=true; update private.trip_close_push_config set enabled=true;');await db.query("insert into private.web_push_subscriptions(user_id,endpoint,p256dh,auth_key) values($1,'https://fcm.googleapis.com/fictional-close','fake','fake')",[driver]);return v;}
+async function closeClaims(day,hour){await db.exec('reset role');return (await db.query("select public.push_claim_trip_close_notifications(20,((current_date+$1::integer)+$2::time) at time zone 'America/Argentina/Buenos_Aires') d",[day,hour])).rows[0].d;}
+it('cierre pendiente avisa 23 y 08 siguientes sin duplicar y nunca de madrugada',async()=>{
+ await closeReminderFixture();expect(await closeClaims(0,'22:59')).toHaveLength(0);const first=await closeClaims(0,'23:00');expect(first).toHaveLength(1);await db.query("select public.push_finish_trip_close_job($1,$2,'sent')",[first[0].id,first[0].claim_token]);expect(await closeClaims(0,'23:05')).toHaveLength(0);
+ for(const hour of ['00:00','03:00','07:59','09:00','21:00','22:00','23:00'])expect(await closeClaims(1,hour)).toHaveLength(0);const morning=await closeClaims(1,'08:00');expect(morning).toHaveLength(1);expect(morning[0].id).not.toBe(first[0].id);expect(await closeClaims(1,'12:00')).toHaveLength(1);
+});
+it('deja de avisar al cerrar y no conserva permiso para usuario removido o sin suscripcion',async()=>{
+ const v=await closeReminderFixture();const [job]=await closeClaims(0,'23:00');await db.query("update public.inventory_trips set status='closed',submitted_at=now(),closed_at=now() where id=$1",[v.trip]);expect((await db.query("select public.push_trip_close_job_still_valid($1,$2,(current_date+time '23:01') at time zone 'America/Argentina/Buenos_Aires') valid",[job.id,job.claim_token])).rows[0].valid).toBe(false);expect(await closeClaims(1,'08:00')).toHaveLength(0);
+});
+it('rendicion enviada avisa al jefe y no al chofer; colas solo accesibles por servidor',async()=>{
+ const v=await closeReminderFixture();await db.query("insert into private.web_push_subscriptions(user_id,endpoint,p256dh,auth_key) values($1,'https://fcm.googleapis.com/owner-close','fake','fake')",[owner]);await db.query("update public.inventory_trips set status='submitted',submitted_at=now() where id=$1",[v.trip]);const jobs=await closeClaims(0,'23:00');expect(jobs).toHaveLength(1);expect(jobs[0].user_id).toBe(owner);await actor(owner);await denied(()=>db.query('select public.push_claim_trip_close_notifications()'),/permission denied/);await denied(()=>db.query('select * from private.trip_close_push_jobs'),/permission denied/);
 });

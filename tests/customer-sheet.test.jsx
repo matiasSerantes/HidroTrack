@@ -5,6 +5,7 @@ import {cleanup,render,screen,fireEvent,waitFor} from '@testing-library/react';
 import {OwnerCustomerSheet} from '../src/features/OwnerCustomerSheet';
 afterEach(cleanup);
 function logicalCalls(client){return client.rpc.mock.calls.map(([name,args])=>name==='owner_customer_sheet_command'?[args.p_action,args.p_args]:[name,args]);}
+const emptyService={data:{active:true,pending_recovery:false,held:2,equipment:0,assignments:0,can_approve:false,request:null},error:null};
 const emptyRentals={data:{as_of:'2026-11-02',contracts:[],charges:[]},error:null};
 it('separa fecha historica de compra de la fecha de carga en el sistema',()=>{
  fixture(false,{customerSince:'2019-06-12',createdAt:'2026-10-30T15:00:00Z'});
@@ -22,7 +23,7 @@ function fixture(fail=false,{model=false,unavailable=false,noIndividual=false,cu
   if(model)records.products.push({id:'model',name:'Dispenser básico',family:'dispenser',active:true,returnable:false});
   if(unavailable)records.dispensers.push({id:'broken',name:'Dispenser roto',serial:'R-1',ownership:'company',location:'depot',retired:true});
   if(noIndividual)records.dispensers=records.dispensers.filter(a=>a.id!=='available');
-  const client={rpc:vi.fn(async(name,args)=>{if(name==='owner_customer_sheet_command'){name=args.p_action;args=args.p_args;}return name==='owner_customer_rentals'?emptyRentals:{data:name==='owner_assign_rental_agreement'?args.p_equipment||args.p_id:'ok',error:null};}),from:vi.fn(table=>{
+  const client={rpc:vi.fn(async(name,args)=>{if(name==='owner_customer_sheet_command'){name=args.p_action;args=args.p_args;}return name==='owner_customer_rentals'?emptyRentals:name==='owner_customer_service_state'?emptyService:{data:name==='owner_assign_rental_agreement'?args.p_equipment||args.p_id:'ok',error:null};}),from:vi.fn(table=>{
     const call={table,filters:[]};calls.push(call);const chain={select:()=>chain,eq:(key,value)=>{call.filters.push([key,value]);return chain;},in:(key,value)=>{call.filters.push([key,value]);return chain;},order:()=>chain,limit:()=>chain,then:(resolve,reject)=>Promise.resolve({data:records[table],error:fail?{message:'Sin conexión'}:null}).then(resolve,reject)};return chain;
   })};
   render(<OwnerCustomerSheet client={client} tenantId="tenant-a" userId="owner-a" customer={{id:'client-a',name:'Cliente de prueba',address:'Calle 123',phone:'123',customer_since:customerSince,created_at:createdAt}} onClose={vi.fn()} onEdit={vi.fn()} onLock={onLock}/>);
@@ -52,12 +53,12 @@ it('actualiza una ficha abierta cuando el stock se cargó desde otra pantalla',a
   const {client,records}=fixture(false,{model:true,unavailable:true,noIndividual:true});await screen.findByText('No hay unidades de dispenser disponibles para asignar.');
   records.inventory_owned_stock[0].depot_ready=4;
   fireEvent.click(screen.getByRole('button',{name:'Actualizar disponibilidad'}));await waitFor(()=>expect(screen.getByText('Asignar dispenser').disabled).toBe(false));fireEvent.click(screen.getByText('Asignar dispenser'));
-  expect(await screen.findByRole('option',{name:'Dispenser básico · 4 disponibles en depósito'})).toBeTruthy();expect(logicalCalls(client).filter(([name])=>!['owner_customer_rentals'].includes(name))).toHaveLength(0);
+  expect(await screen.findByRole('option',{name:'Dispenser básico · 4 disponibles en depósito'})).toBeTruthy();expect(logicalCalls(client).filter(([name])=>!['owner_customer_rentals','owner_customer_service_state'].includes(name))).toHaveLength(0);
 });
 it('abrir asignación vuelve a consultar el stock sin pedir otra carga',async()=>{
   const {client,records}=fixture(false,{model:true,unavailable:true,noIndividual:true});await screen.findByText('No hay unidades de dispenser disponibles para asignar.');
   records.inventory_owned_stock[0].depot_ready=5;fireEvent.click(screen.getByText('Asignar dispenser'));
-  expect(await screen.findByRole('option',{name:'Dispenser básico · 5 disponibles en depósito'})).toBeTruthy();expect(logicalCalls(client).filter(([name])=>!['owner_customer_rentals'].includes(name))).toHaveLength(0);
+  expect(await screen.findByRole('option',{name:'Dispenser básico · 5 disponibles en depósito'})).toBeTruthy();expect(logicalCalls(client).filter(([name])=>!['owner_customer_rentals','owner_customer_service_state'].includes(name))).toHaveLength(0);
 });
 it('consulta la ficha por empresa y cliente y separa equipos propios del cliente',async()=>{
   const {calls}=fixture();await screen.findByText('2 para devolver');
@@ -108,7 +109,7 @@ it('el modelo con stock aparece disponible y asignarlo consume una unidad sin vo
   expect(screen.getByRole('option',{name:'Dispenser básico · 2 disponibles en depósito'})).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Dispenser disponible'),{target:{value:'model:model:depot'}});
   client.rpc.mockImplementation(async(name,args)=>{if(name==='owner_customer_sheet_command'){name=args.p_action;args=args.p_args;}
-    if(name==='owner_customer_rentals')return emptyRentals;
+    if(name==='owner_customer_rentals')return emptyRentals;if(name==='owner_customer_service_state')return emptyService;
     records.inventory_owned_stock[0].depot_ready=1;
     records.dispenser_assignments.push({id:'assignment',product_id:'model',customer_id:'client-a',mode:'loan',monthly:0,status:'active',occurred_on:'2026-10-19'});
     return {data:'assignment',error:null};
@@ -125,7 +126,7 @@ it('devolver el modelo desde la planilla lo libera y retira la asignación activ
   const {client,records}=fixture(false,{model:true});
   records.dispenser_assignments.push({id:'assignment',product_id:'model',customer_id:'client-a',mode:'loan',monthly:0,status:'active',occurred_on:'2026-10-18'});
   await screen.findByRole('button',{name:'Registrar devolución'});
-  client.rpc.mockImplementation(async(name,args)=>{if(name==='owner_customer_sheet_command'){name=args.p_action;args=args.p_args;}if(name==='owner_customer_rentals')return emptyRentals;records.dispenser_assignments[0].status='returned';return {data:'ok',error:null};});
+  client.rpc.mockImplementation(async(name,args)=>{if(name==='owner_customer_sheet_command'){name=args.p_action;args=args.p_args;}if(name==='owner_customer_rentals')return emptyRentals;if(name==='owner_customer_service_state')return emptyService;records.dispenser_assignments[0].status='returned';return {data:'ok',error:null};});
   fireEvent.click(screen.getByRole('button',{name:'Registrar devolución'}));
   await screen.findByText('Devolución registrada. El dispenser vuelve a estar disponible en depósito.');
   expect(logicalCalls(client)).toContainEqual(['inventory_return_dispenser_model',expect.objectContaining({p_assignment:'assignment',p_tenant:'tenant-a'})]);

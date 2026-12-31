@@ -1,6 +1,7 @@
 import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
-import {it,expect,vi} from 'vitest';
+import {it,expect,vi,afterEach} from 'vitest';
+afterEach(()=>vi.useRealTimers());
 async function worker(){
  const listeners={},store=new Map(),showNotification=vi.fn(async()=>{}),close=vi.fn();
  const indexedDB={open(){const request={};queueMicrotask(()=>{request.result={createObjectStore(){},close(){},transaction(){const tx={objectStore(){return {put(value,key){const op={};queueMicrotask(()=>{store.set(key,value);op.result=key;op.onsuccess?.();queueMicrotask(()=>tx.oncomplete?.());});return op;},get(key){const op={};queueMicrotask(()=>{op.result=store.get(key);op.onsuccess?.();queueMicrotask(()=>tx.oncomplete?.());});return op;}};}};return tx;}};request.onsuccess?.();});return request;}};
@@ -32,4 +33,13 @@ it('planificacion invalida no abre enlaces arbitrarios y click usa fecha y empre
 it('aviso de manana resume extraordinarias y primera hora sin exponer nombre',async()=>{
  const w=await worker();await w.message({type:'PUSH_SESSION',userId:'u'});await w.push({type:'next-day-planning',tenant_id:'10000000-0000-0000-0000-000000000001',date:'2026-11-09',customer_count:2,extra_count:1,first_extra_time:'18:30',customer:'Nombre privado',has_route:false});
  const body=w.showNotification.mock.calls[0][1].body;expect(body).toContain('1 visita extraordinaria desde las 18:30');expect(body).not.toContain('Nombre privado');
+});
+it('reparto abierto notifica en horario acordado una vez y abre solo ruta interna',async()=>{
+ vi.useFakeTimers();vi.setSystemTime(new Date('2026-12-31T11:05:00Z'));
+ const w=await worker(),tenant='10000000-0000-0000-0000-000000000001',trip='20000000-0000-0000-0000-000000000001';await w.message({type:'PUSH_SESSION',userId:'u'});
+ const payload={type:'trip-close',id:'close-job',tenant_id:tenant,trip_id:trip,slot:'2026-12-31T11:00:00Z',expires_at:'2026-12-31T12:00:00Z',customer:'Privado'};
+ await w.push(payload);await w.push(payload);expect(w.showNotification).toHaveBeenCalledTimes(1);const options=w.showNotification.mock.calls[0][1];expect(options.body).not.toContain('Privado');expect(options.renotify).toBe(true);await w.click({...options.data,url:'https://malicious.test'});const url=new URL(w.openWindow.mock.calls[0][0]);expect(url.origin).toBe('https://example.test');expect(url.searchParams.get('recorrido')).toBe(trip);
+});
+it('no muestra recordatorios de cierre atrasados de madrugada ni para otra cuenta',async()=>{
+ vi.useFakeTimers();vi.setSystemTime(new Date('2026-12-31T06:05:00Z'));const w=await worker();await w.message({type:'PUSH_SESSION',userId:'u'});await w.push({type:'trip-close',tenant_id:'10000000-0000-0000-0000-000000000001',trip_id:'20000000-0000-0000-0000-000000000001',slot:'2026-12-31T06:00:00Z',expires_at:'2026-12-31T07:00:00Z'});expect(w.showNotification).not.toHaveBeenCalled();
 });

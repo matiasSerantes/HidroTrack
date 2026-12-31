@@ -19,8 +19,8 @@ export type Stop = { extraVisitId?:string; clientId: string; status: 'pending' |
 export type Trip = { acceptance?:'pending'|'accepted'|'rejected'; receipt?:DemoTripReceipt; plannedEquipment?:Record<string,number>;loadRecommendation?:Record<string,number>;loadPlan?:Record<string,number>;loadExtras?:Record<string,number>; date?:string; fillingCost?:FillingCostSnapshot; id: string; name: string; driverId: string; stops: Stop[]; stage: 'planned' | 'active' | 'submitted' | 'approved'; load: Record<string, number>; stock: Record<string, number>; empties: Record<string, number>; declared: Record<string, number>; closeNote: string };
 export type SaleItem = { productId: string; quantity: number; returned: number; price: number };
 export type Sale = { combos?:{name:string;quantity:number;price:number}[]; date?:string; id: string; clientId: string; tripId: string; actorId: string; items: SaleItem[]; rentalIds: string[]; rentalFee: number; total: number; paid: number; method: 'Efectivo' | 'Transferencia'; before: number; after: number; time: string; credit?: { amount: number; status: 'pending' | 'approved' | 'rejected' } };
-export type Request = { id: string; kind: 'customer' | 'product' | 'user' | 'deactivation' | 'credit'; title: string; authorId: string; status: 'pending' | 'approved' | 'rejected'; saleId?: string; amount?: number; clientId?: string; reason?: string; returns?: { rentalId: string; returned: boolean; good: boolean }[]; client?: Client; product?: Product; member?: Member };
-export type DemoProgramState = { dispenserReturns?:{id:string;clientId:string;tripId:string;actorId:string;productId:string;serial:string;time:string}[]; saleCombos?:SaleCombo[]; promotions?:Promotion[]; extraVisits?:ExtraVisit[]; dispenserChanges?:DispenserChange[]; fillingCost?:{enabled:boolean}; assistantPlan?: 'basic'|'intermediate'|'unlimited'; assistantAccounts?: {id:string;name:string;email:string;photo?:string}[]; otherEmployerLinks?: {accountId:string;company:string}[]; stockEvents?:StockEvent[]; version: 1; company: { name: string; initials: string; locality: string; logo?: string }; clients: Client[]; products: Product[]; members: Member[]; trips: Trip[]; sales: Sale[]; requests: Request[]; notices: { recipientId?:string; id: string; text: string; read: boolean }[]; depotEmpties: Record<string, number>; loanExampleAdded?: boolean; presence?: Record<string, { clientId: string; time: string; attending: boolean }> };
+export type Request = { id: string; kind: 'customer' | 'product' | 'user' | 'deactivation' | 'credit'; title: string; authorId: string; status: 'pending' | 'approved' | 'rejected'; requireZeroDebt?:boolean; saleId?: string; amount?: number; clientId?: string; reason?: string; returns?: { rentalId: string; returned: boolean; good: boolean }[]; client?: Client; product?: Product; member?: Member };
+export type DemoProgramState = { zeroReturnOffer?:{clientId:string;actorId:string}; dispenserReturns?:{id:string;clientId:string;tripId:string;actorId:string;productId:string;serial:string;time:string}[]; saleCombos?:SaleCombo[]; promotions?:Promotion[]; extraVisits?:ExtraVisit[]; dispenserChanges?:DispenserChange[]; fillingCost?:{enabled:boolean}; assistantPlan?: 'basic'|'intermediate'|'unlimited'; assistantAccounts?: {id:string;name:string;email:string;photo?:string}[]; otherEmployerLinks?: {accountId:string;company:string}[]; stockEvents?:StockEvent[]; version: 1; company: { name: string; initials: string; locality: string; logo?: string }; clients: Client[]; products: Product[]; members: Member[]; trips: Trip[]; sales: Sale[]; requests: Request[]; notices: { recipientId?:string; id: string; text: string; read: boolean }[]; depotEmpties: Record<string, number>; loanExampleAdded?: boolean; presence?: Record<string, { clientId: string; time: string; attending: boolean }> };
 export const uid = () => crypto.randomUUID();
 export const pendingDemoRecovery = (s: DemoProgramState, clientId: string) => s.requests.some(r => r.kind === 'deactivation' && r.clientId === clientId && r.status === 'pending');
 export function demoOwnedStock(s: DemoProgramState, productId: string) {
@@ -175,6 +175,7 @@ export function recordVisit(state: DemoProgramState, input: { combos?:Record<str
   }
   s.presence = { ...s.presence, [input.actorId]: { clientId: client.id, time, attending: false } };
   notify(s, `${member.name}: visita registrada en ${client.name}. ${unpaid && !approved ? `Solicita dejar ${currency(unpaid)} de deuda; pendiente de autorización del jefe.` : 'Venta y cobro actualizados.'}`);
+  if(items.some(i=>i.returned>0)&&demoCustomerEmpty(s,client.id))s.zeroReturnOffer={clientId:client.id,actorId:input.actorId};
   return s;
 }
 export function loadTrip(state: DemoProgramState, tripId: string, quantities: Record<string, number>,fillEmpties=false,actor='owner',breakdown?:{planned:Record<string,number>;extras:Record<string,number>}) {
@@ -210,6 +211,7 @@ export function decideRequest(state: DemoProgramState, requestId: string, approv
     if (r.kind === 'product' && r.product) s.products.push(r.product);
     if (r.kind === 'user' && r.member) s.members.push(r.member);
     if (r.kind === 'deactivation') {
+      if(r.requireZeroDebt&&!demoCustomerEmpty(s,r.clientId||''))throw new Error('Esta baja requiere recuperar todo y saldar la deuda.');
       const c = s.clients.find(x => x.id === r.clientId);
       if (!c) throw new Error('No encontramos al cliente.');
       if (r.returns?.some(x => !x.returned || !x.good)) throw new Error('Esta demo exige devolver los equipos en buen estado antes de aprobar. Podés rechazar y revisar el caso.');
@@ -285,5 +287,9 @@ export function returnDemoDispenser(state:DemoProgramState,tripId:string,clientI
  const rental=client?.rentals.find(r=>r.id===rentalId);if(!client||!rental||rental.mode==='customer_owned')throw new Error('Ese dispenser no pertenece al reparto o ya fue devuelto.');
  client.rentals=client.rentals.filter(r=>r.id!==rentalId);trip.stock[rental.productId]=(trip.stock[rental.productId]||0)+1;
  s.dispenserReturns=[...(s.dispenserReturns||[]),{id:uid(),clientId,tripId,actorId,productId:rental.productId,serial:rental.serial,time:new Date().toISOString()}];
+ if(demoCustomerEmpty(s,client.id))s.zeroReturnOffer={clientId:client.id,actorId};
  notify(s,`${member.name}: dispenser ${rental.serial} retirado de ${client.name}. Vuelve en el camion.`);return s;
 }
+
+export function demoCustomerEmpty(s:DemoProgramState,id:string){const c=s.clients.find(c=>c.id===id);return Boolean(c?.active&&c.debt===0&&!s.sales.some(v=>v.clientId===id&&v.credit&&v.credit.status!=='approved'&&v.credit.amount>0)&&!Object.values(c.held).some(q=>q!==0)&&!c.rentals.some(r=>r.mode!=='customer_owned'));}
+export function confirmDemoReturnDeactivation(state:DemoProgramState,actorId:string){const s=structuredClone(state),offer=s.zeroReturnOffer;if(!offer||offer.actorId!==actorId||!demoCustomerEmpty(s,offer.clientId))throw new Error('El cliente tiene productos, deuda o la ficha cambio.');const id=uid();s.requests.unshift({id,kind:'deactivation',title:'Devolvio todo y no tiene deuda',reason:'Devolucion completa sin deuda',authorId:actorId,clientId:offer.clientId,status:'pending',requireZeroDebt:true});delete s.zeroReturnOffer;return actorId==='owner'?decideRequest(s,id,true,actorId):s;}
